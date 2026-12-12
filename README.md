@@ -1,11 +1,10 @@
-# cripta
+# Cripta
 
 Keeps secrets out of plain files without running a password manager.
 
 cripta stores service tokens, logins, SSH keys, Wi-Fi keys and whatever else
 you've got as systemd credentials, sealed with the machine's TPM2 and tied to
-your user. It's a Go library and a small CLI. No daemon, no master password,
-nothing to set up.
+your user. It's a Go library and a small CLI.
 
 ```
 $ cripta set token github
@@ -16,7 +15,7 @@ $ cripta get github
 ghp_…
 ```
 
-## What you need
+## Requirements
 
 - Linux with systemd 256 or later. Tested with 257 and 262. 256 should work,
   but I haven't tried it.
@@ -78,8 +77,7 @@ cripta get mail/work --json | jq -r .fields.password
 cripta ls --json | jq -r '.[].name'
 ```
 
-Without a field, `get` prints the one that matters: the token, the password,
-the private key or the Wi-Fi key.
+Without a field, `get` prints the secret.
 
 Data goes to stdout, messages to stderr. Exit codes: 0 ok, 1 error, 2 usage,
 3 secret or field not found.
@@ -113,8 +111,7 @@ decide which secrets a command gets, though, so read one you didn't write
 before using it. cripta won't pick one up on its own. An `-e` for the same
 variable wins over the file.
 
-Not everything a command needs is a secret. Quote a value and it's passed
-along as is, no lookup:
+Quote a value and it's passed along as is, no lookup:
 
 ```
 API_URL="https://api.example.com"
@@ -124,7 +121,7 @@ API_TOKEN=myapi
 Single or double quotes, and no escapes: what's between them is the value.
 Keep the actual secrets out of there, that's what the unquoted ones are for.
 
-### Another machine, or a backup
+### Export, backup or move secrets
 
 The files only decrypt on the machine that made them. `export` packs secrets
 into one file encrypted with [age](https://age-encryption.org), and `import`
@@ -138,7 +135,7 @@ imported github (token)
 imported mail/work (login)
 ```
 
-No age key around? An SSH key works, and so does a passphrase:
+An SSH key works, and so does a passphrase:
 
 ```
 cripta export -R ~/.ssh/id_ed25519.pub -o secrets.age
@@ -251,7 +248,7 @@ A few more things worth knowing:
   `/run/systemd/io.systemd.Credentials`, the same service `systemd-creds`
   uses when you run it unprivileged.
 
-## How it's stored
+## Storage
 
 ```
 ~/.local/share/cripta/          0700, or $CRIPTA_DIR, or --dir
@@ -277,7 +274,7 @@ move or swap a file and it fails, instead of handing you the wrong secret.
 Writes are atomic and go through a `.lock` file in the store, so the CLI and
 your apps can share it.
 
-## What it protects, and what it doesn't
+## What it protects
 
 It protects you from:
 
@@ -285,6 +282,8 @@ It protects you from:
 - Other users on the machine. Credentials are scoped to your UID.
 - Downgrades. Every file has to be TPM2-sealed or it isn't used. A
   host-key-only or unencrypted credential planted in the store is refused.
+
+## What it doesn't
 
 It doesn't protect you from:
 
