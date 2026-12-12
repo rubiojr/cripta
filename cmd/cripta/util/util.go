@@ -223,14 +223,14 @@ func (d *Deps) Save(ctx context.Context, cmd *cli.Command, name string, secret c
 		if errors.Is(err, cripta.ErrInvalid) {
 			return clirun.Usagef("%v", err)
 		}
-		return hint(err)
+		return Hint(err)
 	}
 	fmt.Fprintf(cmd.Root().ErrWriter, "stored %s (%s)\n", name, secret.Kind)
 	return nil
 }
 
-// hint points at doctor when the host, not the request, is the problem.
-func hint(err error) error {
+// Hint points at doctor when the host, not the request, is the problem.
+func Hint(err error) error {
 	if errors.Is(err, cripta.ErrNoTPM2) || errors.Is(err, cripta.ErrUnavailable) {
 		return fmt.Errorf("%w\nrun `cripta doctor` to see what is missing", err)
 	}
@@ -245,7 +245,7 @@ func (d *Deps) Load(ctx context.Context, cmd *cli.Command, name string) (cripta.
 	}
 	secret, err := store.Get(ctx, name)
 	if err != nil {
-		return cripta.Secret{}, Fail(hint(err))
+		return cripta.Secret{}, Fail(Hint(err))
 	}
 	return secret, nil
 }

@@ -42,8 +42,9 @@ import (
 var (
 	// ErrNotFound means no secret has that name.
 	ErrNotFound = errors.New("secret not found")
-	// ErrInvalid means a name, kind or field name is not acceptable.
-	ErrInvalid = errors.New("invalid secret")
+	// ErrInvalid means a name, kind, field name or environment mapping is
+	// not acceptable.
+	ErrInvalid = errors.New("invalid argument")
 	// ErrUnavailable means systemd's credential service could not be
 	// reached: systemd is older than 256, or systemd-creds.socket is off.
 	ErrUnavailable = creds.ErrUnavailable
@@ -178,9 +179,12 @@ func (s *Store) Get(ctx context.Context, name string) (Secret, error) {
 }
 
 // load reads the credential stored under name. A writer changing the
-// secret's kind removes the file of the old kind, so a file that vanishes
-// between being found and being read is looked up once more.
+// secret's kind removes the file of the old kind, so the lookup and the
+// read happen under the store's lock, shared with other readers. Where
+// the lock cannot be taken, a file that vanishes between being found and
+// being read is looked up once more.
 func load(root *os.Root, name string) (Kind, string, error) {
+	defer rlock(root)()
 	for attempt := 0; ; attempt++ {
 		found, err := find(root, name)
 		if err != nil {
@@ -390,6 +394,19 @@ func lock(root *os.Root) (unlock func(), err error) {
 		return nil, fmt.Errorf("locking the store: %w", err)
 	}
 	return func() { f.Close() }, nil // closing releases the lock
+}
+
+// rlock takes the store's lock shared, so no writer is mid-change. It is
+// best effort: a store that was never written to has no lock file, and a
+// read must not create one.
+func rlock(root *os.Root) (unlock func()) {
+	f, err := root.OpenFile(lockFile, os.O_RDONLY, 0)
+	if err != nil {
+		return func() {}
+	}
+	for syscall.Flock(int(f.Fd()), syscall.LOCK_SH) == syscall.EINTR {
+	}
+	return func() { f.Close() }
 }
 
 // createTemp makes a private file in dir whose name can never be mistaken

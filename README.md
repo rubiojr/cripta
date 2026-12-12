@@ -44,6 +44,7 @@ cripta show <name>             describe it, secrets masked (--reveal)
 cripta ls   [prefix]           list; decrypts nothing
 cripta rm   <name>...          delete
 cripta exec -e VAR=<name>[:field] -- <command>
+cripta exec --env-file <file> -- <command>
 cripta doctor                  check the host
 ```
 
@@ -80,6 +81,22 @@ cripta exec -e GITHUB_TOKEN=github -- gh repo list
 cripta exec -e DB_USER=db/prod:username -e DB_PASS=db/prod -- ./migrate
 ```
 
+For a project, put the mappings in a file instead of repeating the flags:
+
+```
+$ cat .cripta.env
+# what ./migrate needs
+DB_USER=db/prod:username
+DB_PASS=db/prod
+
+$ cripta exec --env-file .cripta.env -- ./migrate
+```
+
+The file names secrets and holds none, so it can be committed. It also
+decides which secrets a command gets, so read one you didn't write before
+using it. cripta never picks one up on its own. An `-e` for the same variable
+wins over the file.
+
 Data goes to stdout, messages to stderr. Exit codes: 0 ok, 1 error, 2 usage,
 3 secret or field not found.
 
@@ -106,6 +123,21 @@ secret.Field(cripta.FieldUsername)    // me@example.com
 entries, err := store.List()          // names and kinds, no decryption
 err = store.Delete("github")
 ```
+
+To hand secrets to a process you start, `Environ` resolves the same
+`name[:field]` references into `VAR=value` entries, decrypting each secret
+once:
+
+```go
+env, err := store.Environ(ctx, map[string]string{
+	"GITHUB_TOKEN": "github",
+	"DB_USER":      "db/prod:username",
+	"DB_PASS":      "db/prod",
+})
+cmd.Env = append(os.Environ(), env...)
+```
+
+`cripta.ParseEnv` reads the `.cripta.env` format into that map.
 
 `cripta.Token`, `Login`, `SSHKey`, `WiFi` and `Generic` build the built-in
 kinds. Any lowercase word works as a kind for your own:

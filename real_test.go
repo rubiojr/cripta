@@ -56,6 +56,14 @@ func testRealRoundTrip(t *testing.T, store *cripta.Store) {
 		require.NoError(t, err)
 		assert.Equal(t, secret, got)
 	}
+
+	env, err := store.Environ(t.Context(), map[string]string{
+		"GITHUB_TOKEN": "github/token",
+		"MAIL_USER":    "mail/work:username",
+		"MAIL_PASS":    "mail/work",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GITHUB_TOKEN=ghp_real", "MAIL_PASS=hunter2", "MAIL_USER=me@example.com"}, env)
 }
 
 // A secret near systemd's 1 MiB limit makes it through the service.

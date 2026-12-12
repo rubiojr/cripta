@@ -331,11 +331,13 @@ func TestExec(t *testing.T) {
 	e.ok("ghp_abc\n", "set", "token", "github")
 	e.ok("pw\n", "set", "login", "db/prod", "-u", "admin")
 
+	decrypts := e.srv.Calls("Decrypt")
 	e.ok("", "exec", "-e", "GH=github", "--env", "DB_USER=db/prod:username", "-e", "DB_PASS=db/prod",
 		"--", "tool", "--flag", "arg")
 	assert.Equal(t, []string{"/bin/tool", "tool", "--flag", "arg"}, e.execed)
-	assert.Equal(t, []string{"KEEP=1", "GHX=other", "GH=ghp_abc", "DB_USER=admin", "DB_PASS=pw"}, e.envv,
+	assert.Equal(t, []string{"KEEP=1", "GHX=other", "DB_PASS=pw", "DB_USER=admin", "GH=ghp_abc"}, e.envv,
 		"a variable already in the environment is replaced, not shadowed")
+	assert.Equal(t, decrypts+2, e.srv.Calls("Decrypt"), "two variables from one secret cost one decrypt")
 
 	tests := []struct {
 		name string
@@ -344,13 +346,17 @@ func TestExec(t *testing.T) {
 		text string
 	}{
 		{"no command", []string{"exec", "-e", "A=github"}, 2, "want a command"},
-		{"no env", []string{"exec", "--", "tool"}, 2, `"env" not set`},
+		{"no env", []string{"exec", "--", "tool"}, 2, "at least one --env"},
 		{"bad spec", []string{"exec", "-e", "github", "--", "tool"}, 2, "VAR=NAME[:FIELD]"},
-		{"bad variable", []string{"exec", "-e", "1A=github", "--", "tool"}, 2, "VAR=NAME[:FIELD]"},
-		{"bad name", []string{"exec", "-e", "A=../x", "--", "tool"}, 2, "invalid name"},
+		{"empty reference", []string{"exec", "-e", "A=", "--", "tool"}, 2, "VAR=NAME[:FIELD]"},
+		{"bad variable", []string{"exec", "-e", "1A=github", "--", "tool"}, 2, `environment variable name "1A"`},
+		{"bad name", []string{"exec", "-e", "A=../x", "--", "tool"}, 2, `name "../x"`},
+		{"bad field", []string{"exec", "-e", "A=github:Bad Field", "--", "tool"}, 2, "field name"},
+		{"same variable twice", []string{"exec", "-e", "A=github", "-e", "A=db/prod", "--", "tool"}, 2, "sets A twice"},
 		{"missing secret", []string{"exec", "-e", "A=nope", "--", "tool"}, util.ExitNotFound, "not found"},
 		{"missing field", []string{"exec", "-e", "A=github:nope", "--", "tool"}, util.ExitNotFound, "no field"},
 		{"missing command", []string{"exec", "-e", "A=github", "--", "missing"}, 127, "not found in $PATH"},
+		{"missing env file", []string{"exec", "--env-file", filepath.Join(t.TempDir(), "absent"), "--", "tool"}, 1, "no such file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -363,9 +369,61 @@ func TestExec(t *testing.T) {
 	}
 
 	e.ok("a\x00b", "set", "secret", "nul", "-f", "-")
+	e.execed = nil
 	_, stderr, code := e.run("", "exec", "-e", "A=nul", "--", "tool")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "NUL byte")
+	assert.Nil(t, e.execed)
+}
+
+func TestExecEnvFile(t *testing.T) {
+	e := newEnv(t)
+	e.ok("ghp_abc\n", "set", "token", "github")
+	e.ok("pw\n", "set", "login", "db/prod", "-u", "admin")
+	e.ok("other\n", "set", "token", "other")
+
+	write := func(content string) string {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), ".cripta.env")
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o644))
+		return file
+	}
+	file := write("# what the tool needs\n\nGH=github\n  DB_USER = db/prod:username  \nDB_PASS=db/prod\n")
+
+	e.ok("", "exec", "--env-file", file, "--", "tool")
+	assert.Equal(t, []string{"/bin/tool", "tool"}, e.execed)
+	assert.Equal(t, []string{"KEEP=1", "GHX=other", "DB_PASS=pw", "DB_USER=admin", "GH=ghp_abc"}, e.envv)
+
+	// A flag wins over the file, and adds to it.
+	e.ok("", "exec", "--env-file", file, "-e", "GH=other", "-e", "EXTRA=github", "--", "tool")
+	assert.Equal(t, []string{"KEEP=1", "GHX=other", "DB_PASS=pw", "DB_USER=admin", "EXTRA=ghp_abc", "GH=other"}, e.envv)
+
+	tests := []struct {
+		name    string
+		content string
+		code    int
+		text    string
+	}{
+		{"not a mapping", "GH=github\njust words\n", 2, "line 2"},
+		{"bad variable", "9GH=github\n", 2, "line 1"},
+		{"bad name", "\n\nGH=../../etc/passwd\n", 2, "line 3"},
+		{"set twice", "GH=github\nGH=other\n", 2, "GH is set twice"},
+		{"empty", "# nothing here\n", 2, "at least one --env"},
+		{"missing secret", "GH=nope\n", util.ExitNotFound, "not found"},
+		{"missing field", "GH=github:password\n", util.ExitNotFound, "no field"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e.execed = nil
+			file := write(tt.content)
+			_, stderr, code := e.run("", "exec", "--env-file", file, "--", "tool")
+			assert.Equal(t, tt.code, code, stderr)
+			assert.Contains(t, stderr, tt.text)
+			assert.Nil(t, e.execed)
+		})
+	}
+	_, stderr, _ := e.run("", "exec", "--env-file", write("oops\n"), "--", "tool")
+	assert.Contains(t, stderr, ".cripta.env", "a bad file is named in the error")
 }
 
 func TestGetErrors(t *testing.T) {
