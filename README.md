@@ -1,11 +1,11 @@
 # cripta
 
-Secrets sealed with systemd-creds and the TPM2. A Go library and a CLI for
-service tokens, logins, SSH keys, Wi-Fi keys and whatever else shouldn't sit
-in a plain file.
+Keeps secrets out of plain files without running a password manager.
 
-Each secret is one encrypted systemd credential, bound to this machine's
-TPM2, its host key and your user. No daemon, no master password, no setup.
+cripta stores service tokens, logins, SSH keys, Wi-Fi keys and whatever else
+you've got as systemd credentials, sealed with the machine's TPM2 and tied to
+your user. It's a Go library and a small CLI. No daemon, no master password,
+nothing to set up.
 
 ```
 $ cripta set token github
@@ -16,13 +16,15 @@ $ cripta get github
 ghp_…
 ```
 
-## Requirements
+## What you need
 
-- Linux with systemd 256 or later. Tested with 257 and 262.
-- A TPM 2.0. This is not optional: without one cripta refuses to store
-  anything rather than fall back to the host key.
+- Linux with systemd 256 or later. Tested with 257 and 262. 256 should work,
+  but I haven't tried it.
+- A TPM 2.0. No TPM, no cripta: it won't fall back to the host key, it just
+  refuses to store anything.
 
-`cripta doctor` tells you if the host is good to go, and what to fix if not.
+Not sure about your machine? `cripta doctor` checks it and tells you what to
+fix.
 
 ## Install
 
@@ -41,8 +43,8 @@ cripta set secret <name>                     anything else
 
 cripta get  <name> [field]     print the secret, or one field
 cripta show <name>             describe it, secrets masked (--reveal)
-cripta ls   [prefix]           list; decrypts nothing
-cripta rm   <name>...          delete
+cripta ls   [prefix]           list, without decrypting anything
+cripta rm   <name>...          delete, no questions asked
 cripta exec -e VAR=<name>[:field] -- <command>
 cripta exec --env-file <file> -- <command>
 cripta doctor                  check the host
@@ -50,8 +52,9 @@ cripta doctor                  check the host
 
 Names are paths: `github`, `mail/work`, `db/prod`.
 
-Secrets never go on the command line. `set` reads them from stdin when
-piped and asks without echo at a terminal:
+Secrets don't go on the command line, where `ps` and your shell history
+would keep them. `set` reads from stdin when piped and asks without echo
+otherwise:
 
 ```
 gh auth token | cripta set token github
@@ -60,10 +63,10 @@ cripta set ssh laptop ~/.ssh/id_ed25519
 cripta set secret backup/keyfile --file luks.key  # byte for byte
 ```
 
-### In scripts
+### Scripts
 
-`get` writes the value exactly as stored and adds a newline only at a
-terminal, so pipes and `$(…)` get clean data:
+`get` prints the value exactly as stored. You only get a trailing newline at
+a terminal, so pipes and `$(…)` see clean data:
 
 ```
 export GITHUB_TOKEN=$(cripta get github)
@@ -73,7 +76,15 @@ cripta get mail/work --json | jq -r .fields.password
 cripta ls --json | jq -r '.[].name'
 ```
 
-`exec` puts secrets in a command's environment without them touching your
+Without a field, `get` prints the one that matters: the token, the password,
+the private key or the Wi-Fi key.
+
+Data goes to stdout, messages to stderr. Exit codes: 0 ok, 1 error, 2 usage,
+3 secret or field not found.
+
+### Environment variables
+
+`exec` runs a command with secrets in its environment. They never touch your
 shell:
 
 ```
@@ -81,7 +92,10 @@ cripta exec -e GITHUB_TOKEN=github -- gh repo list
 cripta exec -e DB_USER=db/prod:username -e DB_PASS=db/prod -- ./migrate
 ```
 
-For a project, put the mappings in a file instead of repeating the flags:
+A login has more than one field, so pick with `name:field`. `db/prod` alone
+is the password.
+
+Repeating flags gets old. For a project, put the mappings in a file:
 
 ```
 $ cat .cripta.env
@@ -92,13 +106,10 @@ DB_PASS=db/prod
 $ cripta exec --env-file .cripta.env -- ./migrate
 ```
 
-The file names secrets and holds none, so it can be committed. It also
-decides which secrets a command gets, so read one you didn't write before
-using it. cripta never picks one up on its own. An `-e` for the same variable
-wins over the file.
-
-Data goes to stdout, messages to stderr. Exit codes: 0 ok, 1 error, 2 usage,
-3 secret or field not found.
+The file has names in it, not secrets, so commit it if you like. It does
+decide which secrets a command gets, though, so read one you didn't write
+before using it. cripta won't pick one up on its own. An `-e` for the same
+variable wins over the file.
 
 ## Library
 
@@ -124,9 +135,9 @@ entries, err := store.List()          // names and kinds, no decryption
 err = store.Delete("github")
 ```
 
-To hand secrets to a process you start, `Environ` resolves the same
-`name[:field]` references into `VAR=value` entries, decrypting each secret
-once:
+Starting a process that needs secrets? `Environ` takes the same `name[:field]`
+references and gives you `VAR=value` entries. Each secret is decrypted once,
+however many variables use it:
 
 ```go
 env, err := store.Environ(ctx, map[string]string{
@@ -137,10 +148,10 @@ env, err := store.Environ(ctx, map[string]string{
 cmd.Env = append(os.Environ(), env...)
 ```
 
-`cripta.ParseEnv` reads the `.cripta.env` format into that map.
+`cripta.ParseEnv` reads a `.cripta.env` file into that map.
 
-`cripta.Token`, `Login`, `SSHKey`, `WiFi` and `Generic` build the built-in
-kinds. Any lowercase word works as a kind for your own:
+`Token`, `Login`, `SSHKey`, `WiFi` and `Generic` cover the built-in kinds.
+Need your own? Any lowercase word works:
 
 ```go
 store.Set(ctx, "myapp/session", cripta.Secret{
@@ -149,13 +160,16 @@ store.Set(ctx, "myapp/session", cripta.Secret{
 })
 ```
 
-A `Secret` never prints its values through `fmt` or `slog`. `store.Check(ctx)`
-is what `cripta doctor` runs. Errors to match on: `ErrNotFound`, `ErrInvalid`,
-`ErrNoTPM2`, `ErrUnavailable`, `ErrCorrupt`, `ErrTooLarge`.
+A few more things worth knowing:
 
-The library is pure Go and runs nothing: it talks varlink to
-`/run/systemd/io.systemd.Credentials`, the same service `systemd-creds` uses
-when you run it unprivileged.
+- A `Secret` doesn't print its values through `fmt` or `slog`, so it won't
+  end up in your logs by accident.
+- `store.Check(ctx)` is what `cripta doctor` runs.
+- Errors to match on: `ErrNotFound`, `ErrInvalid`, `ErrNoTPM2`,
+  `ErrUnavailable`, `ErrCorrupt`, `ErrTooLarge`.
+- It's pure Go and doesn't run anything. It talks varlink to
+  `/run/systemd/io.systemd.Credentials`, the same service `systemd-creds`
+  uses when you run it unprivileged.
 
 ## How it's stored
 
@@ -166,47 +180,49 @@ when you run it unprivileged.
     └── work.login.cred
 ```
 
-Each file is a plain systemd credential. The kind is in the file name so
-listing doesn't need the TPM (every decrypt is a round trip to it). There's
-no lock-in, `systemd-creds` reads them without cripta:
+One file per secret, and each one is a plain systemd credential. The kind is
+in the file name because every decrypt is a round trip to the TPM, and `ls`
+shouldn't need one per secret.
+
+No lock-in. `systemd-creds` reads the files without cripta:
 
 ```
 $ systemd-creds --user decrypt ~/.local/share/cripta/github.token.cred -
 {"v":1,"name":"github","kind":"token","fields":{"token":"ghp_…"}}
 ```
 
-The name and kind are sealed inside too, and checked on every read, so a
-renamed, moved or swapped file fails instead of handing you the wrong secret.
+The name and kind are sealed inside too and checked on every read. Rename,
+move or swap a file and it fails, instead of handing you the wrong secret.
 
-Writes are atomic and serialized with a `.lock` file in the store, so the CLI
-and any number of embedding apps can share it.
+Writes are atomic and go through a `.lock` file in the store, so the CLI and
+your apps can share it.
 
 ## What it protects, and what it doesn't
 
-Protected:
+It protects you from:
 
 - The disk leaving the machine. The files don't decrypt without this TPM.
 - Other users on the machine. Credentials are scoped to your UID.
-- Downgrades. Every file is checked to be TPM2-sealed before use. A
-  host-key-only or null-key credential planted in the store is refused.
+- Downgrades. Every file has to be TPM2-sealed or it isn't used. A
+  host-key-only or unencrypted credential planted in the store is refused.
 
-Not protected:
+It doesn't protect you from:
 
 - Your own processes. Anything running as you can ask systemd to decrypt,
-  same as it can read `~/.ssh`. There is no unlock step.
+  same as it can read `~/.ssh`. There's no unlock step.
 - root.
 
-Secrets don't move between machines, and they don't survive a cleared TPM or
-a lost `/var/lib/systemd/credential.secret`. Don't make cripta the only copy
-of something you can't get again.
+Also, secrets don't move between machines, and they don't survive a cleared
+TPM or a lost `/var/lib/systemd/credential.secret`. Don't make cripta the
+only copy of something you can't get again.
 
-## Development
+## Hacking
 
 ```
-make test        # unit tests run against a fake credential service
+make test        # unit tests, against a fake credential service
 make check       # tests, vet, staticcheck, govulncheck
-CRIPTA_TEST_REAL=1 go test -run TestReal .   # must use the real service and TPM
+CRIPTA_TEST_REAL=1 go test -run TestReal .   # insist on the real service and TPM
 ```
 
-`TestReal` runs on its own wherever the service and a TPM2 are available, and
+`TestReal` runs on its own wherever the service and a TPM2 are around, and
 skips elsewhere.
