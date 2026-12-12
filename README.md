@@ -113,6 +113,17 @@ decide which secrets a command gets, though, so read one you didn't write
 before using it. cripta won't pick one up on its own. An `-e` for the same
 variable wins over the file.
 
+Not everything a command needs is a secret. Quote a value and it's passed
+along as is, no lookup:
+
+```
+API_URL="https://api.example.com"
+API_TOKEN=myapi
+```
+
+Single or double quotes, and no escapes: what's between them is the value.
+Keep the actual secrets out of there, that's what the unquoted ones are for.
+
 ### Another machine, or a backup
 
 The files only decrypt on the machine that made them. `export` packs secrets
@@ -199,7 +210,8 @@ env, err := store.Environ(ctx, map[string]string{
 cmd.Env = append(os.Environ(), env...)
 ```
 
-`cripta.ParseEnv` reads a `.cripta.env` file into that map.
+`cripta.ParseEnv` reads a `.cripta.env` file into that map. Quoted values
+work here too: ``"API_URL": `"https://api.example.com"` ``.
 
 `Token`, `Login`, `SSHKey`, `WiFi` and `Generic` cover the built-in kinds.
 Need your own? Any lowercase word works:

@@ -30,10 +30,16 @@ are its own. Nothing is written to disk.
    cripta exec -e DB_USER=db/prod:username -e DB_PASS=db/prod -- ./migrate
 
 --env-file reads the same mappings from a file, one per line, with #
-comments. It names secrets and holds none, so it can live next to the
-code. An --env for the same variable wins over the file.
+comments. It names secrets and should hold none, so it can live next to
+the code. An --env for the same variable wins over the file.
 
    cripta exec --env-file .cripta.env -- make deploy
+
+A quoted value in the file is not a secret: it is passed as it is, for
+the settings that go with the secrets. There are no escapes.
+
+   API_URL="https://api.example.com"
+   API_TOKEN=myapi
 
 The file decides which secrets the command gets: read one you did not
 write before using it.`,
@@ -45,7 +51,7 @@ write before using it.`,
 			},
 			&cli.StringFlag{
 				Name:  "env-file",
-				Usage: "read VAR=REF lines from `FILE`",
+				Usage: "read VAR=REF and VAR=\"value\" lines from `FILE`",
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

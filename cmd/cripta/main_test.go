@@ -413,12 +413,22 @@ func TestExecEnvFile(t *testing.T) {
 	e.ok("", "exec", "--env-file", file, "-e", "GH=other", "-e", "EXTRA=github", "--", "tool")
 	assert.Equal(t, []string{"KEEP=1", "GHX=other", "DB_PASS=pw", "DB_USER=admin", "EXTRA=ghp_abc", "GH=other"}, e.envv)
 
+	// A quoted value is passed as it is; only the rest are secrets.
+	e.ok("", "exec", "--env-file", write("GH=github\nAPI_URL=\"https://api.example.com\"\n"), "--", "tool")
+	assert.Equal(t, []string{"KEEP=1", "GHX=other", "API_URL=https://api.example.com", "GH=ghp_abc"}, e.envv)
+
+	// The same goes for a flag, and a flag still wins over the file.
+	e.ok("", "exec", "--env-file", write("GH=\"from the file\"\n"), "-e", "GH=github", "-e", `MODE='dry run'`, "--", "tool")
+	assert.Equal(t, []string{"KEEP=1", "GHX=other", "GH=ghp_abc", "MODE=dry run"}, e.envv)
+
 	tests := []struct {
 		name    string
 		content string
 		code    int
 		text    string
 	}{
+		{"URL without quotes", "GH=github\nAPI_URL=https://api.example.com\n", 2, `line 2: invalid argument: field name "//api.example.com" in "https://api.example.com"; a plain value goes in quotes, VAR="value"`},
+		{"unterminated quote", "API_URL=\"https://api.example.com\n", 2, "line 1: invalid argument: quoted value has no closing \""},
 		{"not a mapping", "GH=github\njust words\n", 2, "line 2"},
 		{"bad variable", "9GH=github\n", 2, "line 1"},
 		{"bad name", "\n\nGH=../../etc/passwd\n", 2, "line 3"},
