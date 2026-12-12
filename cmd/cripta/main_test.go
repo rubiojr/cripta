@@ -2,15 +2,20 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"code.rbel.co/rubiojr/cripta"
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/util"
@@ -22,13 +27,16 @@ import (
 // env is one test's world: a store, a fake credential service, and
 // whether a person is at the terminal.
 type env struct {
-	t      *testing.T
-	dir    string
-	srv    *credstest.Server
-	tty    bool   // stdin and stdout are terminals
-	typed  string // what the person types at the hidden prompt
-	execed []string
-	envv   []string
+	t     *testing.T
+	dir   string
+	srv   *credstest.Server
+	tty   bool   // stdin and stdout are terminals
+	typed string // what the person types at the hidden prompt
+	// typedNext, when not empty, is what they type at the next hidden
+	// prompts, one entry each, before falling back to typed.
+	typedNext []string
+	execed    []string
+	envv      []string
 }
 
 func newEnv(t *testing.T) *env {
@@ -46,7 +54,14 @@ func (e *env) deps() *util.Deps {
 		},
 		StdinIsTerminal:  func() bool { return e.tty },
 		StdoutIsTerminal: func() bool { return e.tty },
-		ReadPassword:     func() (string, error) { return e.typed, nil },
+		ReadPassword: func() (string, error) {
+			if len(e.typedNext) > 0 {
+				next := e.typedNext[0]
+				e.typedNext = e.typedNext[1:]
+				return next, nil
+			}
+			return e.typed, nil
+		},
 		LookPath: func(file string) (string, error) {
 			if file == "missing" {
 				return "", errors.New(`exec: "missing": executable file not found in $PATH`)
@@ -426,6 +441,294 @@ func TestExecEnvFile(t *testing.T) {
 	assert.Contains(t, stderr, ".cripta.env", "a bad file is named in the error")
 }
 
+// ageKey writes a fresh age identity file and returns its path and the
+// matching recipient.
+func ageKey(t *testing.T) (identityFile, recipient string) {
+	t.Helper()
+	id, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	identityFile = filepath.Join(t.TempDir(), "key.txt")
+	require.NoError(t, os.WriteFile(identityFile, []byte("# test key\n"+id.String()+"\n"), 0o600))
+	return identityFile, id.Recipient().String()
+}
+
+// seed stores a few secrets to move around.
+func seed(e *env) {
+	e.ok("ghp_abc\n", "set", "token", "github")
+	e.ok("hunter2\n", "set", "login", "mail/work", "-u", "me@example.com")
+	e.ok("\x00\xff bin", "set", "secret", "blob", "-f", "-")
+}
+
+func TestExportImport(t *testing.T) {
+	src := newEnv(t)
+	seed(src)
+	key, recipient := ageKey(t)
+	file := filepath.Join(t.TempDir(), "secrets.age")
+
+	stdout, stderr, code := src.run("", "export", "-r", recipient, "-o", file)
+	require.Zero(t, code, stderr)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "exported 3 secrets to "+file+"\n", stderr)
+
+	info, err := os.Stat(file)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "a bundle is created private")
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(raw), "age-encryption.org/v1\n"))
+	for _, leak := range []string{"ghp_abc", "hunter2", "mail/work"} {
+		assert.NotContains(t, string(raw), leak)
+	}
+
+	// On the other machine.
+	dst := newEnv(t)
+	stdout, stderr, code = dst.run("", "import", "-i", key, "--dry-run", file)
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "blob\tsecret\timport\ngithub\ttoken\timport\nmail/work\tlogin\timport\n", stdout)
+	assert.Empty(t, dst.ok("", "ls"), "a dry run stores nothing")
+
+	stdout, stderr, code = dst.run("", "import", "-i", key, file)
+	require.Zero(t, code, stderr)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "imported blob (secret)\nimported github (token)\nimported mail/work (login)\n", stderr)
+	assert.Equal(t, "ghp_abc", dst.ok("", "get", "github"))
+	assert.Equal(t, "me@example.com", dst.ok("", "get", "mail/work", "username"))
+	assert.Equal(t, "\x00\xff bin", dst.ok("", "get", "blob"))
+	assert.Equal(t, 3, dst.srv.Calls("Encrypt"), "each secret is sealed again here")
+}
+
+func TestImportSkipsAndOverwrites(t *testing.T) {
+	src := newEnv(t)
+	seed(src)
+	key, recipient := ageKey(t)
+	file := filepath.Join(t.TempDir(), "secrets.age")
+	src.ok("", "export", "-r", recipient, "-o", file)
+
+	dst := newEnv(t)
+	dst.ok("mine\n", "set", "token", "github")
+
+	_, stderr, code := dst.run("", "import", "-i", key, file)
+	require.Zero(t, code, stderr)
+	assert.Contains(t, stderr, "skipped github, already here\n")
+	assert.Contains(t, stderr, "imported blob (secret)\n")
+	assert.Contains(t, stderr, "1 secret skipped; --overwrite replaces them\n")
+	assert.Equal(t, "mine", dst.ok("", "get", "github"))
+
+	dst.tty = true
+	table := dst.ok("", "import", "-i", key, "-n", "--overwrite", file)
+	assert.True(t, strings.HasPrefix(table, "NAME"), table)
+	assert.Regexp(t, `(?m)^github\s+token\s+replace$`, table)
+	dst.tty = false
+	assert.Equal(t, "mine", dst.ok("", "get", "github"))
+
+	_, stderr, code = dst.run("", "import", "-i", key, "--overwrite", file)
+	require.Zero(t, code, stderr)
+	assert.Contains(t, stderr, "replaced github (token)\n")
+	assert.NotContains(t, stderr, "skipped")
+	assert.Equal(t, "ghp_abc", dst.ok("", "get", "github"))
+}
+
+func TestExportToPipeAndPrefix(t *testing.T) {
+	src := newEnv(t)
+	seed(src)
+	key, recipient := ageKey(t)
+	recipients := filepath.Join(t.TempDir(), "recipients.txt")
+	require.NoError(t, os.WriteFile(recipients, []byte("# the new machine\n"+recipient+"\n"), 0o644))
+
+	// Binary to a pipe, read back from stdin.
+	bundleData, stderr, code := src.run("", "export", "mail/", "-R", recipients)
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "exported 1 secret\n", stderr)
+	dst := newEnv(t)
+	_, stderr, code = dst.run(bundleData, "import", "-i", key)
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "imported mail/work (login)\n", stderr)
+	assert.Equal(t, "hunter2", dst.ok("", "get", "mail/work"))
+
+	// Armored, with "-" for stdin.
+	armored := src.ok("", "export", "github", "-r", recipient, "--armor")
+	assert.True(t, strings.HasPrefix(armored, "-----BEGIN AGE ENCRYPTED FILE-----\n"))
+	_, stderr, code = dst.run(armored, "import", "-i", key, "-")
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "ghp_abc", dst.ok("", "get", "github"))
+
+	// At a terminal a binary bundle is not dumped on the screen.
+	src.tty = true
+	stdout, stderr, code := src.run("", "export", "-r", recipient)
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "--output FILE, or add --armor")
+	assert.True(t, strings.HasPrefix(src.ok("", "export", "-r", recipient, "-a"), "-----BEGIN AGE"))
+}
+
+func TestExportImportWithSSHKey(t *testing.T) {
+	src := newEnv(t)
+	seed(src)
+	dir := t.TempDir()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	sshPub, err := ssh.NewPublicKey(pub)
+	require.NoError(t, err)
+	plain, err := ssh.MarshalPrivateKey(priv, "")
+	require.NoError(t, err)
+	locked, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("key phrase"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "id.pub"), ssh.MarshalAuthorizedKey(sshPub), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "id"), pem.EncodeToMemory(plain), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "id_locked"), pem.EncodeToMemory(locked), 0o600))
+	file := filepath.Join(dir, "secrets.age")
+
+	src.ok("", "export", "github", "-R", filepath.Join(dir, "id.pub"), "-o", file)
+
+	dst := newEnv(t)
+	dst.ok("", "import", "-i", filepath.Join(dir, "id"), file)
+	assert.Equal(t, "ghp_abc", dst.ok("", "get", "github"))
+
+	// A passphrase-protected SSH key is unlocked at the terminal.
+	dst = newEnv(t)
+	dst.tty, dst.typed = true, "key phrase"
+	_, stderr, code := dst.run("", "import", "-i", filepath.Join(dir, "id_locked"), file)
+	require.Zero(t, code, stderr)
+	assert.Contains(t, stderr, "Passphrase for "+filepath.Join(dir, "id_locked")+": ")
+	assert.NotContains(t, stderr, "key phrase")
+
+	// With no terminal to ask at, it says so instead of hanging.
+	dst = newEnv(t)
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	_, stderr, code = dst.run(string(raw), "import", "-i", filepath.Join(dir, "id_locked"))
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "passphrase-protected")
+	assert.Empty(t, dst.ok("", "ls"))
+}
+
+func TestExportImportWithPassphrase(t *testing.T) {
+	src := newEnv(t)
+	seed(src)
+	file := filepath.Join(t.TempDir(), "secrets.age")
+
+	// Typed twice at a terminal.
+	src.tty, src.typed = true, "correct horse"
+	_, stderr, code := src.run("", "export", "github", "--passphrase", "-o", file)
+	require.Zero(t, code, stderr)
+	assert.Contains(t, stderr, "Passphrase: ")
+	assert.Contains(t, stderr, "Again: ")
+	assert.NotContains(t, stderr, "correct horse")
+
+	// Read from stdin on the other side, where the file is named.
+	dst := newEnv(t)
+	_, stderr, code = dst.run("wrong horse\n", "import", "-p", file)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "does not open with this key or passphrase")
+	assert.Empty(t, dst.ok("", "ls"))
+
+	_, stderr, code = dst.run("correct horse\n", "import", "-p", file)
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "ghp_abc", dst.ok("", "get", "github"))
+}
+
+func TestPassphrasePrompts(t *testing.T) {
+	e := newEnv(t)
+	seed(e)
+	_, recipient := ageKey(t)
+	file := filepath.Join(t.TempDir(), "secrets.age")
+
+	e.tty = true
+	e.typedNext = []string{"one phrase", "another phrase"}
+	_, stderr, code := e.run("", "export", "-p", "-o", file)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "do not match")
+	assert.NoFileExists(t, file, "nothing is written for a mistyped passphrase")
+
+	e.typedNext = []string{""}
+	_, stderr, code = e.run("", "export", "-p", "-o", file)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "passphrase is empty")
+	e.tty = false
+	_, stderr, code = e.run("\n", "export", "-p", "-o", file)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "passphrase is empty")
+	assert.NoFileExists(t, file)
+
+	tests := []struct {
+		name  string
+		stdin string
+		args  []string
+		code  int
+		text  string
+	}{
+		{"passphrase with a key", "pw\n", []string{"export", "-p", "-r", recipient, "-o", file}, 2, "cannot be combined"},
+		{"import passphrase from a pipe", "bundle", []string{"import", "-p"}, 2, "name the file"},
+		{"import passphrase from stdin dash", "bundle", []string{"import", "-p", "-"}, 2, "name the file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stderr, code := e.run(tt.stdin, tt.args...)
+			assert.Equal(t, tt.code, code, stderr)
+			assert.Contains(t, stderr, tt.text)
+		})
+	}
+}
+
+func TestExportImportErrors(t *testing.T) {
+	e := newEnv(t)
+	seed(e)
+	key, recipient := ageKey(t)
+	otherKey, _ := ageKey(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "secrets.age")
+	e.ok("", "export", "-r", recipient, "-o", file)
+	notBundle := filepath.Join(dir, "notes.txt")
+	require.NoError(t, os.WriteFile(notBundle, []byte("just notes\n"), 0o644))
+	absent := filepath.Join(dir, "absent")
+
+	tests := []struct {
+		name string
+		args []string
+		code int
+		text string
+	}{
+		{"export for nobody", []string{"export", "-o", file + ".x"}, 2, "say who can open it"},
+		{"export bad recipient", []string{"export", "-r", "my laptop", "-o", file + ".x"}, 2, "not an age"},
+		{"export private key as recipient", []string{"export", "-r", "AGE-SECRET-KEY-1QQQQ", "-o", file + ".x"}, 2, "private key"},
+		{"export missing recipients file", []string{"export", "-R", absent, "-o", file + ".x"}, 1, "no such file"},
+		{"export empty recipients file", []string{"export", "-R", notBundle, "-o", file + ".x"}, 2, "line 1"},
+		{"export nothing matches", []string{"export", "nope/", "-r", recipient, "-o", file + ".x"}, util.ExitNotFound, `nothing to export under "nope/"`},
+		{"export too many args", []string{"export", "a", "b", "-r", recipient}, 2, "at most one"},
+		{"export unwritable output", []string{"export", "-r", recipient, "-o", filepath.Join(absent, "x.age")}, 1, "no such file"},
+		{"import no key", []string{"import", file}, 2, "say how to open it"},
+		{"import wrong key", []string{"import", "-i", otherKey, file}, 1, "does not open with this key or passphrase; check --identity"},
+		{"import missing key file", []string{"import", "-i", absent, file}, 1, "no such file"},
+		{"import key file is not a key", []string{"import", "-i", notBundle, file}, 2, "identity file"},
+		{"import missing bundle", []string{"import", "-i", key, absent}, 1, "no such file"},
+		{"import not a bundle", []string{"import", "-i", key, notBundle}, 1, "not a cripta bundle"},
+		{"import too many args", []string{"import", "-i", key, file, file}, 2, "at most one"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dst := newEnv(t)
+			if strings.HasPrefix(tt.name, "export") {
+				dst = e
+			}
+			stdout, stderr, code := dst.run("", tt.args...)
+			assert.Equal(t, tt.code, code, stderr)
+			assert.Contains(t, stderr, tt.text)
+			assert.Empty(t, stdout)
+			assert.NoFileExists(t, file+".x", "a failed export leaves no file")
+			if dst != e {
+				assert.Empty(t, dst.ok("", "ls"), "a failed import stores nothing")
+			}
+		})
+	}
+
+	// Nothing on stdin and nobody to pipe: say so.
+	dst := newEnv(t)
+	dst.tty = true
+	_, stderr, code := dst.run("", "import", "-i", key)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "name a file, or pipe one in")
+}
+
 func TestGetErrors(t *testing.T) {
 	e := newEnv(t)
 	e.ok("x\n", "set", "token", "github")
@@ -512,7 +815,7 @@ func TestVersionAndHelp(t *testing.T) {
 	assert.Regexp(t, `^cripta \S+\n$`, e.ok("", "version"))
 
 	help := e.ok("", "--help")
-	for _, cmd := range []string{"set", "get", "show", "ls", "rm", "exec", "doctor", "version", "--dir"} {
+	for _, cmd := range []string{"set", "get", "show", "ls", "rm", "exec", "export", "import", "doctor", "version", "--dir"} {
 		assert.Contains(t, help, cmd)
 	}
 	help = e.ok("", "set", "--help")

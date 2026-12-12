@@ -135,7 +135,7 @@ func (s *Store) Set(ctx context.Context, name string, secret Secret) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
-	if err := secret.validate(); err != nil {
+	if err := secret.Validate(); err != nil {
 		return err
 	}
 	plaintext, err := seal(name, secret)

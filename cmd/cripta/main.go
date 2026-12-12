@@ -10,6 +10,7 @@ import (
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/list"
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/remove"
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/set"
+	"code.rbel.co/rubiojr/cripta/cmd/cripta/transfer"
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/util"
 	"code.rbel.co/rubiojr/cripta/cmd/cripta/version"
 	"code.rbel.co/rubiojr/cripta/internal/clirun"
@@ -44,6 +45,8 @@ Run "cripta doctor" if something does not work.`,
 			list.Command(d),
 			remove.Command(d),
 			execcmd.Command(d),
+			transfer.ExportCommand(d),
+			transfer.ImportCommand(d),
 			doctor.Command(d),
 			version.Command(),
 		},

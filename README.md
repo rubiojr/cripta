@@ -47,6 +47,8 @@ cripta ls   [prefix]           list, without decrypting anything
 cripta rm   <name>...          delete, no questions asked
 cripta exec -e VAR=<name>[:field] -- <command>
 cripta exec --env-file <file> -- <command>
+cripta export [prefix] -o <file> (-r <key> | --passphrase)
+cripta import <file> (-i <key-file> | --passphrase)
 cripta doctor                  check the host
 ```
 
@@ -111,6 +113,55 @@ decide which secrets a command gets, though, so read one you didn't write
 before using it. cripta won't pick one up on its own. An `-e` for the same
 variable wins over the file.
 
+### Another machine, or a backup
+
+The files only decrypt on the machine that made them. `export` packs secrets
+into one file encrypted with [age](https://age-encryption.org), and `import`
+seals them again wherever you open it:
+
+```
+new$ age-keygen -o key.txt                       # prints the public key
+old$ cripta export -r age1pq1… -o secrets.age
+new$ cripta import -i key.txt secrets.age
+imported github (token)
+imported mail/work (login)
+```
+
+No age key around? An SSH key works, and so does a passphrase:
+
+```
+cripta export -R ~/.ssh/id_ed25519.pub -o secrets.age
+cripta import -i ~/.ssh/id_ed25519 secrets.age
+
+cripta export --passphrase -o secrets.age        # asks twice
+cripta import --passphrase secrets.age
+```
+
+`export mail/` takes only what's under `mail/`. `import` skips names you
+already have unless you pass `--overwrite`, and `--dry-run` lists what's in
+a bundle without storing anything.
+
+It pipes too, as long as the key on the other side has no passphrase (stdin
+is busy):
+
+```
+cripta export -R new-laptop.pub | ssh new-laptop cripta import -i .ssh/id_ed25519
+```
+
+Worth knowing before you rely on it:
+
+- The TPM is out of the picture here. Whoever has the bundle and its key or
+  passphrase has the secrets, on any machine. Delete it after importing, or
+  keep it where you'd keep a password manager export.
+- age doesn't say who made a file. Anyone with your public key can make a
+  bundle for you, which is why `import` doesn't overwrite by default. Got
+  one you didn't make? `--dry-run` first.
+- `age1…` and SSH keys aren't post-quantum. `age1pq1…` keys, which is what a
+  current `age-keygen` makes, and passphrases are. It matters for a backup
+  you keep for years, not much for a file you delete in five minutes.
+- No lock-in here either. A bundle is a plain age file with JSON inside:
+  `age -d -i key.txt secrets.age`.
+
 ## Library
 
 ```go
@@ -157,6 +208,23 @@ Need your own? Any lowercase word works:
 store.Set(ctx, "myapp/session", cripta.Secret{
 	Kind:   "oauth",
 	Fields: map[string]string{"value": access, "refresh": refresh},
+})
+```
+
+Export and import live in their own package, so apps that only read secrets
+don't link age:
+
+```go
+import "code.rbel.co/rubiojr/cripta/bundle"
+
+recipient, err := bundle.ParseRecipient("age1pq1…")
+n, err := bundle.Export(ctx, store, w, bundle.ExportOptions{
+	Recipients: []age.Recipient{recipient},
+})
+
+identities, err := bundle.ParseIdentities(keyFile, nil)
+changes, err := bundle.Import(ctx, store, r, bundle.ImportOptions{
+	Identities: identities,
 })
 ```
 
@@ -212,16 +280,17 @@ It doesn't protect you from:
   same as it can read `~/.ssh`. There's no unlock step.
 - root.
 
-Also, secrets don't move between machines, and they don't survive a cleared
-TPM or a lost `/var/lib/systemd/credential.secret`. Don't make cripta the
-only copy of something you can't get again.
+Also, the files don't work on another machine, and they don't survive a
+cleared TPM or a lost `/var/lib/systemd/credential.secret`. Don't make this
+store the only copy of something you can't get again: `cripta export` gives
+you one that doesn't need the TPM.
 
 ## Hacking
 
 ```
 make test        # unit tests, against a fake credential service
 make check       # tests, vet, staticcheck, govulncheck
-CRIPTA_TEST_REAL=1 go test -run TestReal .   # insist on the real service and TPM
+CRIPTA_TEST_REAL=1 go test -run TestReal ./...   # insist on the real service and TPM
 ```
 
 `TestReal` runs on its own wherever the service and a TPM2 are around, and

@@ -1,6 +1,7 @@
 package cripta_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -69,6 +70,39 @@ func TestConstructors(t *testing.T) {
 	with := login.With(cripta.FieldURL, "u")
 	assert.NotContains(t, login.Fields, cripta.FieldURL, "With must not modify its receiver")
 	assert.Equal(t, "u", with.Field(cripta.FieldURL))
+}
+
+func TestSecretJSON(t *testing.T) {
+	secrets := []cripta.Secret{
+		cripta.Token("ghp_abc"),
+		cripta.Login("me", "p<&>w").With(cripta.FieldURL, "https://x.test"),
+		cripta.Generic("\x00\xff binary"),
+		cripta.SSHKey("priv\n", "pub").With("blob", "\xfe"),
+	}
+	for _, secret := range secrets {
+		data, err := json.Marshal(secret)
+		require.NoError(t, err)
+		var got cripta.Secret
+		require.NoError(t, json.Unmarshal(data, &got))
+		assert.Equal(t, secret, got)
+	}
+
+	data, err := json.Marshal(cripta.Login("me", "pw"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"login","fields":{"username":"me","password":"pw"}}`, string(data))
+	data, err = json.Marshal(cripta.Generic("\xff"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"secret","binary":{"value":"/w=="}}`, string(data))
+
+	var s cripta.Secret
+	err = json.Unmarshal([]byte(`{"kind":"token","fields":{"token":"a"},"binary":{"token":"/w=="}}`), &s)
+	assert.ErrorIs(t, err, cripta.ErrInvalid, "one field cannot be given twice")
+	assert.Error(t, json.Unmarshal([]byte(`{"kind":7}`), &s))
+
+	// Decoding does not validate; Validate does.
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"Bad Kind","fields":{"x":"y"}}`), &s))
+	assert.ErrorIs(t, s.Validate(), cripta.ErrInvalid)
+	assert.NoError(t, cripta.Token("x").Validate())
 }
 
 func TestSecretNeverPrintsValues(t *testing.T) {

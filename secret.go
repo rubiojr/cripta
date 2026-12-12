@@ -131,7 +131,10 @@ var (
 	fieldRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
-func (s Secret) validate() error {
+// Validate reports whether the secret can be stored: a lowercase kind and
+// at least one field, with field names of lowercase letters, digits and
+// underscores. Set checks this too.
+func (s Secret) Validate() error {
 	if !kindRE.MatchString(string(s.Kind)) {
 		return fmt.Errorf("%w: kind %q: want a lowercase word such as %q", ErrInvalid, s.Kind, KindToken)
 	}
@@ -162,19 +165,7 @@ const envelopeVersion = 1
 
 func seal(name string, s Secret) ([]byte, error) {
 	env := envelope{V: envelopeVersion, Name: name, Kind: s.Kind}
-	for field, value := range s.Fields {
-		if utf8.ValidString(value) {
-			if env.Fields == nil {
-				env.Fields = map[string]string{}
-			}
-			env.Fields[field] = value
-			continue
-		}
-		if env.Binary == nil {
-			env.Binary = map[string][]byte{}
-		}
-		env.Binary[field] = []byte(value)
-	}
+	env.Fields, env.Binary = splitFields(s.Fields)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -196,10 +187,66 @@ func unseal(data []byte, name string, kind Kind) (Secret, error) {
 		return Secret{}, fmt.Errorf("%w: file holds %s %q, expected %s %q",
 			ErrCorrupt, env.Kind, env.Name, kind, name)
 	}
-	s := Secret{Kind: env.Kind, Fields: make(map[string]string, len(env.Fields)+len(env.Binary))}
-	maps.Copy(s.Fields, env.Fields)
-	for field, value := range env.Binary {
-		s.Fields[field] = string(value)
+	return Secret{Kind: env.Kind, Fields: joinFields(env.Fields, env.Binary)}, nil
+}
+
+// splitFields separates the values JSON strings can carry from those that
+// are not valid UTF-8, which go out as Base64.
+func splitFields(fields map[string]string) (text map[string]string, binary map[string][]byte) {
+	for field, value := range fields {
+		if utf8.ValidString(value) {
+			if text == nil {
+				text = map[string]string{}
+			}
+			text[field] = value
+			continue
+		}
+		if binary == nil {
+			binary = map[string][]byte{}
+		}
+		binary[field] = []byte(value)
 	}
-	return s, nil
+	return text, binary
+}
+
+// joinFields is the inverse of splitFields.
+func joinFields(text map[string]string, binary map[string][]byte) map[string]string {
+	fields := make(map[string]string, len(text)+len(binary))
+	maps.Copy(fields, text)
+	for field, value := range binary {
+		fields[field] = string(value)
+	}
+	return fields
+}
+
+// secretJSON is how a Secret travels as JSON.
+type secretJSON struct {
+	Kind   Kind              `json:"kind"`
+	Fields map[string]string `json:"fields,omitempty"`
+	Binary map[string][]byte `json:"binary,omitempty"`
+}
+
+// MarshalJSON encodes the secret, values included, as
+// {"kind":…,"fields":{…}}. Values that are not valid UTF-8 go in a
+// separate "binary" object as Base64, so every secret survives the trip.
+func (s Secret) MarshalJSON() ([]byte, error) {
+	out := secretJSON{Kind: s.Kind}
+	out.Fields, out.Binary = splitFields(s.Fields)
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON decodes what MarshalJSON writes. It does not validate:
+// call Validate on secrets from sources you do not control.
+func (s *Secret) UnmarshalJSON(data []byte) error {
+	var in secretJSON
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	for field := range in.Binary {
+		if _, dup := in.Fields[field]; dup {
+			return fmt.Errorf("%w: field %q is both text and binary", ErrInvalid, field)
+		}
+	}
+	s.Kind, s.Fields = in.Kind, joinFields(in.Fields, in.Binary)
+	return nil
 }
