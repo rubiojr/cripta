@@ -11,9 +11,9 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"code.rbel.co/rubiojr/cripta"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/util"
-	"code.rbel.co/rubiojr/cripta/internal/clirun"
+	"github.com/rubiojr/cripta"
+	"github.com/rubiojr/cripta/cmd/cripta/util"
+	"github.com/rubiojr/cripta/internal/clirun"
 )
 
 // Command returns a fresh "ls" command.

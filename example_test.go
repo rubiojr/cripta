@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"code.rbel.co/rubiojr/cripta"
+	"github.com/rubiojr/cripta"
 )
 
 func Example() {

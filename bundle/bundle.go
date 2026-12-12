@@ -34,7 +34,7 @@ import (
 	"filippo.io/age"
 	"filippo.io/age/armor"
 
-	"code.rbel.co/rubiojr/cripta"
+	"github.com/rubiojr/cripta"
 )
 
 const (

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"code.rbel.co/rubiojr/cripta"
+	"github.com/rubiojr/cripta"
 )
 
 // TestReal runs against the host's systemd credential service and TPM2.

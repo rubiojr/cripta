@@ -7,7 +7,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"code.rbel.co/rubiojr/cripta/internal/clirun"
+	"github.com/rubiojr/cripta/internal/clirun"
 )
 
 // Command returns a fresh "version" command.

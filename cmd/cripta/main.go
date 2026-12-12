@@ -4,16 +4,16 @@ package main
 import (
 	"github.com/urfave/cli/v3"
 
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/doctor"
-	execcmd "code.rbel.co/rubiojr/cripta/cmd/cripta/exec"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/get"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/list"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/remove"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/set"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/transfer"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/util"
-	"code.rbel.co/rubiojr/cripta/cmd/cripta/version"
-	"code.rbel.co/rubiojr/cripta/internal/clirun"
+	"github.com/rubiojr/cripta/cmd/cripta/doctor"
+	execcmd "github.com/rubiojr/cripta/cmd/cripta/exec"
+	"github.com/rubiojr/cripta/cmd/cripta/get"
+	"github.com/rubiojr/cripta/cmd/cripta/list"
+	"github.com/rubiojr/cripta/cmd/cripta/remove"
+	"github.com/rubiojr/cripta/cmd/cripta/set"
+	"github.com/rubiojr/cripta/cmd/cripta/transfer"
+	"github.com/rubiojr/cripta/cmd/cripta/util"
+	"github.com/rubiojr/cripta/cmd/cripta/version"
+	"github.com/rubiojr/cripta/internal/clirun"
 )
 
 func main() { clirun.Execute(root(util.SystemDeps())) }

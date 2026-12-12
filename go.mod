@@ -1,4 +1,4 @@
-module code.rbel.co/rubiojr/cripta
+module github.com/rubiojr/cripta
 
 go 1.27.0
 

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"code.rbel.co/rubiojr/cripta/internal/creds"
+	"github.com/rubiojr/cripta/internal/creds"
 )
 
 // Server is a fake credential service listening on Socket.

@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"code.rbel.co/rubiojr/cripta/internal/creds"
-	"code.rbel.co/rubiojr/cripta/internal/credstest"
+	"github.com/rubiojr/cripta/internal/creds"
+	"github.com/rubiojr/cripta/internal/credstest"
 )
 
 func client(srv *credstest.Server) *creds.Client {

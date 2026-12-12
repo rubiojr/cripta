@@ -29,7 +29,7 @@ fix.
 ## Install
 
 ```
-go install code.rbel.co/rubiojr/cripta/cmd/cripta@latest
+go install github.com/rubiojr/cripta/cmd/cripta@latest
 ```
 
 ## CLI
@@ -176,7 +176,7 @@ Worth knowing before you rely on it:
 ## Library
 
 ```go
-import "code.rbel.co/rubiojr/cripta"
+import "github.com/rubiojr/cripta"
 
 store, err := cripta.Open()
 if err != nil {
@@ -227,7 +227,7 @@ Export and import live in their own package, so apps that only read secrets
 don't link age:
 
 ```go
-import "code.rbel.co/rubiojr/cripta/bundle"
+import "github.com/rubiojr/cripta/bundle"
 
 recipient, err := bundle.ParseRecipient("age1pq1…")
 n, err := bundle.Export(ctx, store, w, bundle.ExportOptions{

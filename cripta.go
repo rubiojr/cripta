@@ -36,7 +36,7 @@ import (
 	"syscall"
 	"time"
 
-	"code.rbel.co/rubiojr/cripta/internal/creds"
+	"github.com/rubiojr/cripta/internal/creds"
 )
 
 var (

@@ -16,8 +16,8 @@ import (
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 
-	"code.rbel.co/rubiojr/cripta"
-	"code.rbel.co/rubiojr/cripta/internal/clirun"
+	"github.com/rubiojr/cripta"
+	"github.com/rubiojr/cripta/internal/clirun"
 )
 
 // ExitNotFound is the exit status when a secret or field does not exist.

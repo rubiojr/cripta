@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 
-	"code.rbel.co/rubiojr/cripta/internal/creds"
+	"github.com/rubiojr/cripta/internal/creds"
 )
 
 // Status is the outcome of one Check.

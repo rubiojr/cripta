@@ -7,8 +7,8 @@ import (
 
 	"filippo.io/age"
 
-	"code.rbel.co/rubiojr/cripta"
-	"code.rbel.co/rubiojr/cripta/bundle"
+	"github.com/rubiojr/cripta"
+	"github.com/rubiojr/cripta/bundle"
 )
 
 // On the old machine: pack everything for the new machine's key.

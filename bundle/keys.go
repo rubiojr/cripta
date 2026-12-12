@@ -12,7 +12,7 @@ import (
 	"filippo.io/age/agessh"
 	"golang.org/x/crypto/ssh"
 
-	"code.rbel.co/rubiojr/cripta"
+	"github.com/rubiojr/cripta"
 )
 
 // maxKeyFile bounds key and recipient files.

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"code.rbel.co/rubiojr/cripta"
-	"code.rbel.co/rubiojr/cripta/bundle"
+	"github.com/rubiojr/cripta"
+	"github.com/rubiojr/cripta/bundle"
 )
 
 // TestReal moves secrets between two stores through the host's credential

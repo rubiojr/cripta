@@ -19,10 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"code.rbel.co/rubiojr/cripta"
-	"code.rbel.co/rubiojr/cripta/bundle"
-	"code.rbel.co/rubiojr/cripta/internal/creds"
-	"code.rbel.co/rubiojr/cripta/internal/credstest"
+	"github.com/rubiojr/cripta"
+	"github.com/rubiojr/cripta/bundle"
+	"github.com/rubiojr/cripta/internal/creds"
+	"github.com/rubiojr/cripta/internal/credstest"
 )
 
 func TestMain(m *testing.M) {
